@@ -94,12 +94,25 @@ function M.toggle()
   end
 end
 
+local timer = nil
+
+-- CursorMovedI fires on every keystroke; ask Agda at most every 150 ms.
+local function schedule()
+  if timer then
+    vim.fn.timer_stop(timer)
+  end
+  timer = vim.fn.timer_start(150, function()
+    timer = nil
+    M.update()
+  end)
+end
+
 --- Keep the infoview in sync with the cursor in `buf`.
 function M.attach(buf)
   vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI", "BufEnter" }, {
     group = vim.api.nvim_create_augroup("agdalicious.infoview." .. buf, { clear = true }),
     buffer = buf,
-    callback = M.update,
+    callback = schedule,
   })
 end
 

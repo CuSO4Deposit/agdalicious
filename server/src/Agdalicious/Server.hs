@@ -31,6 +31,7 @@ import Agdalicious.Hover (Info (..), render)
 import Agdalicious.Manual qualified as Manual
 import Agdalicious.Source qualified as Source
 import Agdalicious.Infoview (InfoviewParams (..), InfoviewResult (..))
+import Agdalicious.Infoview qualified as Infoview
 import Agdalicious.Libraries qualified as Libraries
 import Agdalicious.WorkspaceAction qualified as WorkspaceAction
 import Agdalicious.Shadow (Shadow)
@@ -349,17 +350,25 @@ hover uri pos = runMaybeT $ do
 -- | A hole: its type, and what is in scope there.
 goalInfo :: Uri -> Goal -> ServerM Info
 goalInfo uri g = do
-  rs <- query uri ("Cmd_goal_type_context Simplified " <> show (goal g) <> " noRange \"\"")
+  (types, context) <- goalParts uri (goal g)
   pure
     mempty
-      { signature = ["?" <> T.pack (show (goal g)) <> " : " <> ty | ty <- rs ^.. traverse . key "info" . key "goalInfo" . key "type" . _String]
-      , code =
-          [ n <> " : " <> b
-          | e <- rs ^.. traverse . key "info" . key "goalInfo" . key "entries" . values
-          , Just n <- [e ^? key "reifiedName" . _String]
-          , Just b <- [e ^? key "binding" . _String]
-          ]
+      { signature = ["?" <> T.pack (show (goal g)) <> " : " <> ty | ty <- types]
+      , code = context
       }
+
+-- | What Agda says about a goal: its type, and what is in scope there.
+goalParts :: Uri -> Int -> ServerM ([T.Text], [T.Text])
+goalParts uri g = do
+  rs <- query uri ("Cmd_goal_type_context Simplified " <> show g <> " noRange \"\"")
+  pure
+    ( rs ^.. traverse . key "info" . key "goalInfo" . key "type" . _String
+    , [ n <> " : " <> b
+      | e <- rs ^.. traverse . key "info" . key "goalInfo" . key "entries" . values
+      , Just n <- [e ^? key "reifiedName" . _String]
+      , Just b <- [e ^? key "binding" . _String]
+      ]
+    )
 
 -- | A keyword, symbol, pragma or option is explained by the manual; a name by
 -- its type, its definition and the comments in its source.
@@ -753,19 +762,31 @@ reload uri = do
     new <- async (for_ (Map.lookup uri m) cancel >> inIO (load uri))
     pure (Map.insert uri new m)
 
--- | Compute the infoview contents at a position. Placeholder for now.
+-- | Compute the infoview contents at a position: the goal there, if any.
 infoview :: InfoviewParams -> ServerM InfoviewResult
-infoview InfoviewParams {textDocument, position} =
-  pure
-    InfoviewResult
-      { goals = []
-      , messages =
-          [ "agdalicious-lsp: infoview not implemented yet"
-          , "file: " <> getUri (textDocument ^. L.uri)
-          , "line " <> tshow (position ^. L.line + 1) <> ", col " <> tshow (position ^. L.character + 1)
-          ]
-      }
+infoview InfoviewParams {textDocument, position} = do
+  found <- runMaybeT $ do
+    (_, off, doc) <- at uri position
+    hoistMaybe (goalAt off (Doc.goals doc))
+  case found of
+    Nothing ->
+      pure
+        InfoviewResult
+          { goals = []
+          , messages = ["No goal at the cursor."]
+          }
+    Just g -> do
+      (types, context) <- goalParts uri (goal g)
+      pure
+        InfoviewResult
+          { goals =
+              [ Infoview.Goal ("?" <> tshow (goal g)) ty context
+              | ty <- types
+              ]
+          , messages = ["Agda did not report a type for this goal." | null types]
+          }
   where
+    uri = textDocument ^. L.uri
     tshow = T.pack . show
 
 logInfo :: T.Text -> ServerM ()
