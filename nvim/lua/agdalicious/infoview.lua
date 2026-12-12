@@ -97,13 +97,15 @@ end
 local timer = nil
 
 -- CursorMovedI fires on every keystroke; ask Agda at most every 150 ms.
-local function schedule()
+local function schedule(args)
   if timer then
     vim.fn.timer_stop(timer)
   end
   timer = vim.fn.timer_start(150, function()
     timer = nil
-    M.update()
+    if vim.api.nvim_get_current_buf() == args.buf then
+      M.update()
+    end
   end)
 end
 
